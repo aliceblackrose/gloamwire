@@ -222,6 +222,9 @@ impl VoiceGatewayEvent {
             Self::Dave(DaveGatewayEvent::Json { data, .. }) => {
                 crate::queue_budget::json_bytes(data)
             }
+            Self::SessionDescription(description) => {
+                256_usize.saturating_add(description.mode.0.capacity())
+            }
             _ => 256,
         }
     }
@@ -230,6 +233,19 @@ impl VoiceGatewayEvent {
 #[cfg(test)]
 mod tests {
     use super::{VoiceEncryptionMode, VoiceError};
+
+    #[test]
+    fn session_description_budget_counts_mode_allocation() {
+        let mut mode = String::with_capacity(4096);
+        mode.push_str("test");
+        let expected = 256 + mode.capacity();
+        let event = super::VoiceGatewayEvent::SessionDescription(super::VoiceSessionDescription {
+            mode: VoiceEncryptionMode::from(mode),
+            secret_key: [0; 32],
+            dave_protocol_version: 0,
+        });
+        assert_eq!(event.estimated_bytes(), expected);
+    }
 
     #[test]
     fn session_description_debug_redacts_transport_key() {
