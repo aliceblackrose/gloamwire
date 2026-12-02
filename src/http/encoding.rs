@@ -8,16 +8,21 @@ const AUDIT_LOG_REASON: HeaderName = HeaderName::from_static("x-audit-log-reason
 pub(crate) fn percent_encode(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
 
+    append_percent_encoded(&mut encoded, value);
+    encoded
+}
+
+fn append_percent_encoded(encoded: &mut String, value: &str) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
             encoded.push(char::from(byte));
         } else {
-            use std::fmt::Write as _;
-            let _ = write!(encoded, "%{byte:02X}");
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
         }
     }
-
-    encoded
 }
 
 /// Reject path segments that URL parsers would normalize or collapse.
@@ -53,9 +58,9 @@ impl QueryBuilder {
     pub(crate) fn push_str(&mut self, name: &str, value: &str) {
         self.query
             .push(if self.query.is_empty() { '?' } else { '&' });
-        self.query.push_str(&percent_encode(name));
+        append_percent_encoded(&mut self.query, name);
         self.query.push('=');
-        self.query.push_str(&percent_encode(value));
+        append_percent_encoded(&mut self.query, value);
     }
 
     pub(crate) fn finish(self) -> String {
@@ -78,6 +83,14 @@ mod tests {
         query.push("limit", 50);
         query.push_str("author_id", "123");
         assert_eq!(query.finish(), "?limit=50&author_id=123");
+    }
+
+    #[test]
+    fn query_builder_escapes_reserved_and_unicode_bytes() {
+        let mut query = QueryBuilder::default();
+        query.push_str("a&b", "🔥 /%+");
+        query.push_str("empty", "");
+        assert_eq!(query.finish(), "?a%26b=%F0%9F%94%A5%20%2F%25%2B&empty=");
     }
 
     #[test]

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 #[cfg(feature = "compression-zlib")]
 use flate2::{Decompress, FlushDecompress};
 #[cfg(feature = "compression-zstd")]
@@ -88,13 +90,13 @@ impl GatewayDecoder {
     /// `zlib-stream` may require multiple WebSocket messages before a complete
     /// Gateway payload is available, so `None` means more compressed bytes are
     /// required. Plain and zstd messages always return one decoded payload.
-    pub(crate) fn decode(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn decode<'a>(&mut self, bytes: &'a [u8]) -> Result<Option<Cow<'a, [u8]>>> {
         match self {
-            Self::Plain => Ok(Some(bytes.to_vec())),
+            Self::Plain => Ok(Some(Cow::Borrowed(bytes))),
             #[cfg(feature = "compression-zlib")]
-            Self::Zlib(decoder) => decoder.decode(bytes),
+            Self::Zlib(decoder) => decoder.decode(bytes).map(|value| value.map(Cow::Owned)),
             #[cfg(feature = "compression-zstd")]
-            Self::Zstd(decoder) => decoder.decode(bytes).map(Some),
+            Self::Zstd(decoder) => decoder.decode(bytes).map(|value| Some(Cow::Owned(value))),
         }
     }
 }
@@ -120,6 +122,11 @@ impl ZlibStreamDecoder {
                 "compressed Gateway payload exceeded the size limit".to_owned(),
             ));
         }
+        // Complete, unfragmented payloads can be inflated directly.
+        if self.compressed.is_empty() && bytes.ends_with(&ZLIB_SUFFIX) {
+            return self.inflate(bytes).map(Some);
+        }
+
         self.compressed.extend_from_slice(bytes);
         if !self.compressed.ends_with(&ZLIB_SUFFIX) {
             return Ok(None);
@@ -233,6 +240,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn plain_decoder_borrows_input() {
+        let payload = b"payload";
+        let mut decoder = GatewayDecoder::new(GatewayCompression::None).expect("decoder");
+        let decoded = decoder.decode(payload).expect("decode").expect("payload");
+        assert!(matches!(decoded, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(decoded.as_ptr(), payload.as_ptr());
+    }
+
     #[cfg(feature = "compression-zlib")]
     #[test]
     fn zlib_stream_buffers_fragments_and_reuses_context() {
@@ -249,11 +265,16 @@ mod tests {
             decoder
                 .decode(&first[split..])
                 .expect("first")
-                .expect("complete"),
+                .expect("complete")
+                .as_ref(),
             br#"{"op":10,"d":{}}"#
         );
         assert_eq!(
-            decoder.decode(&second).expect("second").expect("complete"),
+            decoder
+                .decode(&second)
+                .expect("second")
+                .expect("complete")
+                .as_ref(),
             br#"{"op":11,"d":null}"#
         );
     }
@@ -265,8 +286,8 @@ mod tests {
         let compressed = zstd::stream::encode_all(Cursor::new(payload), 1).expect("compress");
         let mut decoder = GatewayDecoder::new(GatewayCompression::ZstdStream).expect("decoder");
         assert_eq!(
-            decoder.decode(&compressed).expect("decode"),
-            Some(payload.to_vec())
+            decoder.decode(&compressed).expect("decode").as_deref(),
+            Some(payload.as_slice())
         );
     }
 

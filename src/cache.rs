@@ -891,9 +891,10 @@ impl Cache {
         let mut updated = guild.clone();
         updated.unavailable = Some(false);
 
-        if let Some(existing) = self.guilds.get(&guild.id) {
+        if let Some(existing) = self.guilds.remove(&guild.id) {
             // GUILD_UPDATE includes the guild role collection, but not
-            // Gateway-only child collections or member counts.
+            // Gateway-only child collections or member counts. Move the
+            // retained collections instead of deep-cloning them.
             updated.member_count = guild.member_count.or(existing.member_count);
             updated.approximate_member_count = guild
                 .approximate_member_count
@@ -901,12 +902,12 @@ impl Cache {
             updated.approximate_presence_count = guild
                 .approximate_presence_count
                 .or(existing.approximate_presence_count);
-            updated.channels = existing.channels.clone();
-            updated.threads = existing.threads.clone();
-            updated.members = existing.members.clone();
-            updated.voice_states = existing.voice_states.clone();
-            updated.presences = existing.presences.clone();
-            updated.guild_scheduled_events = existing.guild_scheduled_events.clone();
+            updated.channels = existing.channels;
+            updated.threads = existing.threads;
+            updated.members = existing.members;
+            updated.voice_states = existing.voice_states;
+            updated.presences = existing.presences;
+            updated.guild_scheduled_events = existing.guild_scheduled_events;
         }
 
         self.roles.retain(|(guild_id, _), _| *guild_id != guild.id);
@@ -1431,6 +1432,43 @@ mod tests {
         assert!(cache.guild(GuildId::new(1)).is_none());
         assert!(cache.channel(crate::model::ChannelId::new(10)).is_none());
         assert!(cache.member(GuildId::new(1), UserId::new(2)).is_none());
+    }
+
+    #[test]
+    fn guild_update_preserves_child_allocations_and_counts() {
+        let guild: Guild = serde_json::from_value(json!({
+            "id":"1",
+            "name":"before",
+            "owner_id":"2",
+            "member_count":1,
+            "channels":[{"id":"10","type":0,"name":"general"}],
+            "members":[{"user":{"id":"2","username":"owner"},"roles":[]}]
+        }))
+        .expect("guild");
+        let mut cache = Cache::default();
+        cache.update(&TypedDispatchEvent::GuildCreate(guild));
+        let id = GuildId::new(1);
+        let before = cache.guild(id).expect("cached guild");
+        let channels = before.channels.as_ptr();
+        let members = before.members.as_ptr();
+
+        let update: Guild = serde_json::from_value(json!({
+            "id":"1",
+            "name":"after",
+            "owner_id":"2"
+        }))
+        .expect("update");
+        cache.update(&TypedDispatchEvent::GuildUpdate(update));
+
+        let after = cache.guild(id).expect("updated guild");
+        assert_eq!(after.name, "after");
+        assert_eq!(after.member_count, Some(1));
+        assert_eq!(after.channels.len(), 1);
+        assert_eq!(after.members.len(), 1);
+        assert_eq!(after.channels.as_ptr(), channels);
+        assert_eq!(after.members.as_ptr(), members);
+        assert!(cache.channel(crate::model::ChannelId::new(10)).is_some());
+        assert!(cache.member(id, UserId::new(2)).is_some());
     }
 
     #[test]
