@@ -67,9 +67,11 @@ impl GatewayRateLimiter {
             return None;
         }
 
+        // A normal send may need several slots to expire when heartbeats
+        // have consumed their reserve. Wait for the last required expiry.
         let retry_after = events
-            .front()
-            .map(|oldest| (*oldest + WINDOW).saturating_duration_since(now));
+            .get(events.len() - limit)
+            .map(|instant| (*instant + WINDOW).saturating_duration_since(now));
 
         #[cfg(feature = "tracing")]
         if let Some(retry_after) = retry_after {
@@ -87,7 +89,32 @@ impl GatewayRateLimiter {
 
 #[cfg(test)]
 mod tests {
-    use super::{GatewayRateLimiter, NORMAL_EVENT_LIMIT, OutboundPriority};
+    use super::{GatewayRateLimiter, MAX_EVENTS, NORMAL_EVENT_LIMIT, OutboundPriority, WINDOW};
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    #[tokio::test]
+    async fn normal_retry_waits_for_all_required_expirations() {
+        let limiter = GatewayRateLimiter::default();
+        let now = Instant::now();
+        let oldest = now - Duration::from_secs(30);
+        {
+            let mut events = limiter.events.lock().await;
+            events.extend(std::iter::repeat_n(oldest, MAX_EVENTS - NORMAL_EVENT_LIMIT));
+            events.extend(std::iter::repeat_n(now, NORMAL_EVENT_LIMIT));
+        }
+
+        let before = Instant::now();
+        let retry = limiter
+            .try_acquire(OutboundPriority::Normal)
+            .await
+            .expect("normal capacity exhausted");
+        let after = Instant::now();
+        let deadline = now + WINDOW;
+        assert!(retry >= deadline.saturating_duration_since(after));
+        assert!(retry <= deadline.saturating_duration_since(before));
+        assert_eq!(limiter.events.lock().await.len(), MAX_EVENTS);
+    }
 
     #[tokio::test]
     async fn normal_sends_preserve_heartbeat_capacity() {
