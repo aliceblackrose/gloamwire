@@ -449,135 +449,144 @@ pub struct WebhooksUpdateEvent {
 impl DispatchEvent {
     /// Parses this raw dispatch into a typed event when Gloamwire models the event name.
     ///
+    /// Known events deserialize directly from the borrowed payload.
     /// Unknown event names are returned as [`TypedDispatchEvent::Unknown`] without
     /// losing their payload. A known event with an invalid payload returns the
     /// underlying serde error rather than silently degrading to raw JSON.
     pub fn typed(&self) -> serde_json::Result<TypedDispatchEvent> {
-        let data = self.data.clone();
+        let data = &self.data;
 
         Ok(match self.name.as_str() {
-            "READY" => TypedDispatchEvent::Ready(serde_json::from_value(data)?),
+            "READY" => TypedDispatchEvent::Ready(Deserialize::deserialize(data)?),
             "RESUMED" => TypedDispatchEvent::Resumed,
             "AUTO_MODERATION_RULE_CREATE" => {
-                TypedDispatchEvent::AutoModerationRuleCreate(serde_json::from_value(data)?)
+                TypedDispatchEvent::AutoModerationRuleCreate(Deserialize::deserialize(data)?)
             }
             "AUTO_MODERATION_RULE_UPDATE" => {
-                TypedDispatchEvent::AutoModerationRuleUpdate(serde_json::from_value(data)?)
+                TypedDispatchEvent::AutoModerationRuleUpdate(Deserialize::deserialize(data)?)
             }
             "AUTO_MODERATION_RULE_DELETE" => {
-                TypedDispatchEvent::AutoModerationRuleDelete(serde_json::from_value(data)?)
+                TypedDispatchEvent::AutoModerationRuleDelete(Deserialize::deserialize(data)?)
             }
             "AUTO_MODERATION_ACTION_EXECUTION" => {
-                TypedDispatchEvent::AutoModerationActionExecution(serde_json::from_value(data)?)
+                TypedDispatchEvent::AutoModerationActionExecution(Deserialize::deserialize(data)?)
             }
             "ENTITLEMENT_CREATE" => {
-                TypedDispatchEvent::EntitlementCreate(serde_json::from_value(data)?)
+                TypedDispatchEvent::EntitlementCreate(Deserialize::deserialize(data)?)
             }
             "ENTITLEMENT_UPDATE" => {
-                TypedDispatchEvent::EntitlementUpdate(serde_json::from_value(data)?)
+                TypedDispatchEvent::EntitlementUpdate(Deserialize::deserialize(data)?)
             }
             "ENTITLEMENT_DELETE" => {
-                TypedDispatchEvent::EntitlementDelete(serde_json::from_value(data)?)
+                TypedDispatchEvent::EntitlementDelete(Deserialize::deserialize(data)?)
             }
             "SUBSCRIPTION_CREATE" => {
-                TypedDispatchEvent::SubscriptionCreate(serde_json::from_value(data)?)
+                TypedDispatchEvent::SubscriptionCreate(Deserialize::deserialize(data)?)
             }
             "SUBSCRIPTION_UPDATE" => {
-                TypedDispatchEvent::SubscriptionUpdate(serde_json::from_value(data)?)
+                TypedDispatchEvent::SubscriptionUpdate(Deserialize::deserialize(data)?)
             }
             "SUBSCRIPTION_DELETE" => {
-                TypedDispatchEvent::SubscriptionDelete(serde_json::from_value(data)?)
+                TypedDispatchEvent::SubscriptionDelete(Deserialize::deserialize(data)?)
             }
             "GUILD_CREATE" if data.get("unavailable").and_then(Value::as_bool) == Some(true) => {
-                TypedDispatchEvent::GuildUnavailable(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildUnavailable(Deserialize::deserialize(data)?)
             }
-            "GUILD_CREATE" => TypedDispatchEvent::GuildCreate(serde_json::from_value(data)?),
-            "GUILD_UPDATE" => TypedDispatchEvent::GuildUpdate(serde_json::from_value(data)?),
-            "GUILD_DELETE" => TypedDispatchEvent::GuildDelete(serde_json::from_value(data)?),
+            "GUILD_CREATE" => TypedDispatchEvent::GuildCreate(Deserialize::deserialize(data)?),
+            "GUILD_UPDATE" => TypedDispatchEvent::GuildUpdate(Deserialize::deserialize(data)?),
+            "GUILD_DELETE" => TypedDispatchEvent::GuildDelete(Deserialize::deserialize(data)?),
             "GUILD_AUDIT_LOG_ENTRY_CREATE" => {
-                TypedDispatchEvent::GuildAuditLogEntryCreate(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildAuditLogEntryCreate(Deserialize::deserialize(data)?)
             }
             "GUILD_SCHEDULED_EVENT_CREATE" => {
-                TypedDispatchEvent::GuildScheduledEventCreate(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildScheduledEventCreate(Deserialize::deserialize(data)?)
             }
             "GUILD_SCHEDULED_EVENT_UPDATE" => {
-                TypedDispatchEvent::GuildScheduledEventUpdate(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildScheduledEventUpdate(Deserialize::deserialize(data)?)
             }
             "GUILD_SCHEDULED_EVENT_DELETE" => {
-                TypedDispatchEvent::GuildScheduledEventDelete(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildScheduledEventDelete(Deserialize::deserialize(data)?)
             }
             "GUILD_SCHEDULED_EVENT_USER_ADD" => {
-                TypedDispatchEvent::GuildScheduledEventUserAdd(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildScheduledEventUserAdd(Deserialize::deserialize(data)?)
             }
             "GUILD_SCHEDULED_EVENT_USER_REMOVE" => {
-                TypedDispatchEvent::GuildScheduledEventUserRemove(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildScheduledEventUserRemove(Deserialize::deserialize(data)?)
             }
-            "CHANNEL_CREATE" => TypedDispatchEvent::ChannelCreate(serde_json::from_value(data)?),
-            "CHANNEL_UPDATE" => TypedDispatchEvent::ChannelUpdate(serde_json::from_value(data)?),
-            "CHANNEL_DELETE" => TypedDispatchEvent::ChannelDelete(serde_json::from_value(data)?),
-            "THREAD_CREATE" => TypedDispatchEvent::ThreadCreate(serde_json::from_value(data)?),
-            "THREAD_UPDATE" => TypedDispatchEvent::ThreadUpdate(serde_json::from_value(data)?),
-            "THREAD_DELETE" => TypedDispatchEvent::ThreadDelete(serde_json::from_value(data)?),
-            "THREAD_LIST_SYNC" => TypedDispatchEvent::ThreadListSync(serde_json::from_value(data)?),
-            "GUILD_MEMBER_ADD" => TypedDispatchEvent::GuildMemberAdd(serde_json::from_value(data)?),
+            "CHANNEL_CREATE" => TypedDispatchEvent::ChannelCreate(Deserialize::deserialize(data)?),
+            "CHANNEL_UPDATE" => TypedDispatchEvent::ChannelUpdate(Deserialize::deserialize(data)?),
+            "CHANNEL_DELETE" => TypedDispatchEvent::ChannelDelete(Deserialize::deserialize(data)?),
+            "THREAD_CREATE" => TypedDispatchEvent::ThreadCreate(Deserialize::deserialize(data)?),
+            "THREAD_UPDATE" => TypedDispatchEvent::ThreadUpdate(Deserialize::deserialize(data)?),
+            "THREAD_DELETE" => TypedDispatchEvent::ThreadDelete(Deserialize::deserialize(data)?),
+            "THREAD_LIST_SYNC" => {
+                TypedDispatchEvent::ThreadListSync(Deserialize::deserialize(data)?)
+            }
+            "GUILD_MEMBER_ADD" => {
+                TypedDispatchEvent::GuildMemberAdd(Deserialize::deserialize(data)?)
+            }
             "GUILD_MEMBER_UPDATE" => {
-                TypedDispatchEvent::GuildMemberUpdate(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildMemberUpdate(Deserialize::deserialize(data)?)
             }
             "GUILD_MEMBER_REMOVE" => {
-                TypedDispatchEvent::GuildMemberRemove(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildMemberRemove(Deserialize::deserialize(data)?)
             }
             "GUILD_MEMBERS_CHUNK" => {
-                TypedDispatchEvent::GuildMembersChunk(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildMembersChunk(Deserialize::deserialize(data)?)
             }
             "GUILD_ROLE_CREATE" => {
-                TypedDispatchEvent::GuildRoleCreate(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildRoleCreate(Deserialize::deserialize(data)?)
             }
             "GUILD_ROLE_UPDATE" => {
-                TypedDispatchEvent::GuildRoleUpdate(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildRoleUpdate(Deserialize::deserialize(data)?)
             }
             "GUILD_ROLE_DELETE" => {
-                TypedDispatchEvent::GuildRoleDelete(serde_json::from_value(data)?)
+                TypedDispatchEvent::GuildRoleDelete(Deserialize::deserialize(data)?)
             }
-            "INVITE_CREATE" => TypedDispatchEvent::InviteCreate(serde_json::from_value(data)?),
-            "INVITE_DELETE" => TypedDispatchEvent::InviteDelete(serde_json::from_value(data)?),
+            "INVITE_CREATE" => TypedDispatchEvent::InviteCreate(Deserialize::deserialize(data)?),
+            "INVITE_DELETE" => TypedDispatchEvent::InviteDelete(Deserialize::deserialize(data)?),
             "MESSAGE_CREATE" => {
-                TypedDispatchEvent::MessageCreate(Box::new(serde_json::from_value(data)?))
+                TypedDispatchEvent::MessageCreate(Box::new(Deserialize::deserialize(data)?))
             }
-            "MESSAGE_UPDATE" => TypedDispatchEvent::MessageUpdate(serde_json::from_value(data)?),
-            "MESSAGE_DELETE" => TypedDispatchEvent::MessageDelete(serde_json::from_value(data)?),
+            "MESSAGE_UPDATE" => TypedDispatchEvent::MessageUpdate(Deserialize::deserialize(data)?),
+            "MESSAGE_DELETE" => TypedDispatchEvent::MessageDelete(Deserialize::deserialize(data)?),
             "MESSAGE_DELETE_BULK" => {
-                TypedDispatchEvent::MessageDeleteBulk(serde_json::from_value(data)?)
+                TypedDispatchEvent::MessageDeleteBulk(Deserialize::deserialize(data)?)
             }
             "MESSAGE_REACTION_ADD" => {
-                TypedDispatchEvent::MessageReactionAdd(serde_json::from_value(data)?)
+                TypedDispatchEvent::MessageReactionAdd(Deserialize::deserialize(data)?)
             }
             "MESSAGE_REACTION_REMOVE" => {
-                TypedDispatchEvent::MessageReactionRemove(serde_json::from_value(data)?)
+                TypedDispatchEvent::MessageReactionRemove(Deserialize::deserialize(data)?)
             }
             "MESSAGE_REACTION_REMOVE_ALL" => {
-                TypedDispatchEvent::MessageReactionRemoveAll(serde_json::from_value(data)?)
+                TypedDispatchEvent::MessageReactionRemoveAll(Deserialize::deserialize(data)?)
             }
             "MESSAGE_REACTION_REMOVE_EMOJI" => {
-                TypedDispatchEvent::MessageReactionRemoveEmoji(serde_json::from_value(data)?)
+                TypedDispatchEvent::MessageReactionRemoveEmoji(Deserialize::deserialize(data)?)
             }
             "MESSAGE_POLL_VOTE_ADD" => {
-                TypedDispatchEvent::MessagePollVoteAdd(serde_json::from_value(data)?)
+                TypedDispatchEvent::MessagePollVoteAdd(Deserialize::deserialize(data)?)
             }
             "MESSAGE_POLL_VOTE_REMOVE" => {
-                TypedDispatchEvent::MessagePollVoteRemove(serde_json::from_value(data)?)
+                TypedDispatchEvent::MessagePollVoteRemove(Deserialize::deserialize(data)?)
             }
             "INTERACTION_CREATE" => {
-                TypedDispatchEvent::InteractionCreate(Box::new(serde_json::from_value(data)?))
+                TypedDispatchEvent::InteractionCreate(Box::new(Deserialize::deserialize(data)?))
             }
-            "PRESENCE_UPDATE" => TypedDispatchEvent::PresenceUpdate(serde_json::from_value(data)?),
+            "PRESENCE_UPDATE" => {
+                TypedDispatchEvent::PresenceUpdate(Deserialize::deserialize(data)?)
+            }
             "VOICE_STATE_UPDATE" => {
-                TypedDispatchEvent::VoiceStateUpdate(serde_json::from_value(data)?)
+                TypedDispatchEvent::VoiceStateUpdate(Deserialize::deserialize(data)?)
             }
-            "WEBHOOKS_UPDATE" => TypedDispatchEvent::WebhooksUpdate(serde_json::from_value(data)?),
-            "USER_UPDATE" => TypedDispatchEvent::UserUpdate(serde_json::from_value(data)?),
+            "WEBHOOKS_UPDATE" => {
+                TypedDispatchEvent::WebhooksUpdate(Deserialize::deserialize(data)?)
+            }
+            "USER_UPDATE" => TypedDispatchEvent::UserUpdate(Deserialize::deserialize(data)?),
             _ => TypedDispatchEvent::Unknown {
                 name: self.name.clone(),
-                data,
+                data: data.clone(),
             },
         })
     }
@@ -615,6 +624,34 @@ mod tests {
         };
         assert_eq!(ready.v, 10);
         assert_eq!(ready.guilds[0].id.get(), 2);
+    }
+
+    #[test]
+    fn typed_message_update_preserves_raw_and_flattened_fields() {
+        let data = json!({
+            "id": "18446744073709551615",
+            "channel_id": 10,
+            "edited_timestamp": null,
+            "future_field": {"entries": ["text", null]}
+        });
+        let dispatch = DispatchEvent {
+            name: "MESSAGE_UPDATE".into(),
+            sequence: 1,
+            data: data.clone(),
+        };
+
+        let TypedDispatchEvent::MessageUpdate(update) = dispatch.typed().expect("message update")
+        else {
+            panic!("expected message update event");
+        };
+        assert_eq!(update.id.get(), u64::MAX);
+        assert_eq!(update.channel_id.get(), 10);
+        assert_eq!(
+            update.fields.get("edited_timestamp"),
+            Some(&serde_json::Value::Null)
+        );
+        assert_eq!(update.fields.get("future_field"), data.get("future_field"));
+        assert_eq!(dispatch.data, data);
     }
 
     #[test]

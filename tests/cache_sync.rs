@@ -65,6 +65,69 @@ fn message_delete_clears_last_message_without_body_retention() {
 }
 
 #[test]
+fn bulk_message_delete_clears_embedded_references_and_preserves_fifo_order() {
+    let mut cache = Cache::new(gloamwire::CacheConfig::new().message_capacity(3));
+    let guild: Guild = serde_json::from_value(json!({
+        "id": "1", "name": "Gloamwire", "owner_id": "2",
+        "channels": [{"id": "10", "type": 0}, {"id": "12", "type": 0}],
+        "threads": [{"id": "11", "type": 11, "parent_id": "10"}]
+    }))
+    .expect("guild");
+    cache.update(&TypedDispatchEvent::GuildCreate(guild));
+
+    let add_message = |cache: &mut Cache, id, channel_id| {
+        cache
+            .update_dispatch(&DispatchEvent {
+                name: "MESSAGE_CREATE".into(),
+                sequence: id,
+                data: json!({
+                    "id": id, "channel_id": channel_id, "guild_id": "1",
+                    "author": {"id": "2", "username": "user"},
+                    "content": "cached message"
+                }),
+            })
+            .expect("message create");
+    };
+    for (id, channel_id) in [(50, 10), (51, 11), (52, 12), (53, 12)] {
+        add_message(&mut cache, id, channel_id);
+    }
+
+    // The first body was evicted, but its channel still points to it.
+    assert!(cache.message(MessageId::new(50)).is_none());
+    assert!(cache.message(MessageId::new(51)).is_some());
+    cache
+        .update_dispatch(&DispatchEvent {
+            name: "MESSAGE_DELETE_BULK".into(),
+            sequence: 54,
+            data: json!({"ids": [50, 51, 51, 999], "channel_id": 10, "guild_id": 1}),
+        })
+        .expect("bulk delete");
+
+    let guild = cache.guild(GuildId::new(1)).expect("cached guild");
+    for (id, last_message) in [(10, None), (11, None), (12, Some(MessageId::new(53)))] {
+        let channel = cache.channel(ChannelId::new(id)).expect("cached channel");
+        let embedded = guild
+            .channels
+            .iter()
+            .chain(&guild.threads)
+            .find(|embedded| embedded.id == channel.id)
+            .expect("embedded channel");
+        assert_eq!(channel.last_message_id, last_message);
+        assert_eq!(embedded.last_message_id, last_message);
+    }
+    assert!(cache.message(MessageId::new(51)).is_none());
+    assert!(cache.message(MessageId::new(52)).is_some());
+
+    add_message(&mut cache, 55, 12);
+    add_message(&mut cache, 56, 12);
+    assert!(cache.message(MessageId::new(52)).is_none());
+    for id in [53, 55, 56] {
+        assert!(cache.message(MessageId::new(id)).is_some());
+    }
+    assert!(!cache.is_invalidated());
+}
+
+#[test]
 fn partial_message_update_preserves_omitted_fields_and_clears_explicit_values() {
     let mut cache = Cache::new(gloamwire::CacheConfig::new().message_capacity(4));
     cache

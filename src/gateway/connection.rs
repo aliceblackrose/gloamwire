@@ -477,7 +477,7 @@ impl GatewayConnection {
         })?;
 
         if name == "READY" {
-            let ready = serde_json::from_value::<ReadySessionData>(envelope.d.clone())?;
+            let ready = ReadySessionData::deserialize(&envelope.d)?;
             if !self.config.trusts_endpoint(&ready.resume_gateway_url) {
                 return Err(Error::GatewayProtocol(
                     "insecure or invalid Gateway resume endpoint".into(),
