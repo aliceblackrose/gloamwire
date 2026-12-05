@@ -65,6 +65,69 @@ fn message_delete_clears_last_message_without_body_retention() {
 }
 
 #[test]
+fn bulk_message_delete_clears_embedded_references_and_preserves_fifo_order() {
+    let mut cache = Cache::new(gloamwire::CacheConfig::new().message_capacity(3));
+    let guild: Guild = serde_json::from_value(json!({
+        "id": "1", "name": "Gloamwire", "owner_id": "2",
+        "channels": [{"id": "10", "type": 0}, {"id": "12", "type": 0}],
+        "threads": [{"id": "11", "type": 11, "parent_id": "10"}]
+    }))
+    .expect("guild");
+    cache.update(&TypedDispatchEvent::GuildCreate(guild));
+
+    let add_message = |cache: &mut Cache, id, channel_id| {
+        cache
+            .update_dispatch(&DispatchEvent {
+                name: "MESSAGE_CREATE".into(),
+                sequence: id,
+                data: json!({
+                    "id": id, "channel_id": channel_id, "guild_id": "1",
+                    "author": {"id": "2", "username": "user"},
+                    "content": "cached message"
+                }),
+            })
+            .expect("message create");
+    };
+    for (id, channel_id) in [(50, 10), (51, 11), (52, 12), (53, 12)] {
+        add_message(&mut cache, id, channel_id);
+    }
+
+    // The first body was evicted, but its channel still points to it.
+    assert!(cache.message(MessageId::new(50)).is_none());
+    assert!(cache.message(MessageId::new(51)).is_some());
+    cache
+        .update_dispatch(&DispatchEvent {
+            name: "MESSAGE_DELETE_BULK".into(),
+            sequence: 54,
+            data: json!({"ids": [50, 51, 51, 999], "channel_id": 10, "guild_id": 1}),
+        })
+        .expect("bulk delete");
+
+    let guild = cache.guild(GuildId::new(1)).expect("cached guild");
+    for (id, last_message) in [(10, None), (11, None), (12, Some(MessageId::new(53)))] {
+        let channel = cache.channel(ChannelId::new(id)).expect("cached channel");
+        let embedded = guild
+            .channels
+            .iter()
+            .chain(&guild.threads)
+            .find(|embedded| embedded.id == channel.id)
+            .expect("embedded channel");
+        assert_eq!(channel.last_message_id, last_message);
+        assert_eq!(embedded.last_message_id, last_message);
+    }
+    assert!(cache.message(MessageId::new(51)).is_none());
+    assert!(cache.message(MessageId::new(52)).is_some());
+
+    add_message(&mut cache, 55, 12);
+    add_message(&mut cache, 56, 12);
+    assert!(cache.message(MessageId::new(52)).is_none());
+    for id in [53, 55, 56] {
+        assert!(cache.message(MessageId::new(id)).is_some());
+    }
+    assert!(!cache.is_invalidated());
+}
+
+#[test]
 fn partial_message_update_preserves_omitted_fields_and_clears_explicit_values() {
     let mut cache = Cache::new(gloamwire::CacheConfig::new().message_capacity(4));
     cache
@@ -225,6 +288,78 @@ fn presence_updates_keep_embedded_guild_snapshot_consistent() {
             .0,
         "idle"
     );
+}
+
+#[test]
+fn guild_metadata_update_preserves_cached_children_and_replaces_roles() {
+    use gloamwire::model::RoleId;
+
+    let mut cache = Cache::default();
+    let dispatch = |name: &str, data| DispatchEvent {
+        name: name.into(),
+        sequence: 1,
+        data,
+    };
+    let role = |id, name| {
+        json!({
+            "id": id, "name": name, "permissions": "0", "position": 0,
+            "hoist": false, "managed": false, "mentionable": false
+        })
+    };
+    let guild_id = GuildId::new(1);
+    cache
+        .update_dispatch(&dispatch(
+            "GUILD_CREATE",
+            json!({
+                "id": "1", "name": "Original", "owner_id": "2",
+                "member_count": 12, "approximate_member_count": 13, "approximate_presence_count": 9,
+                "roles": [role(3, "old")],
+                "channels": [{"id": "10", "type": 2}],
+                "threads": [{"id": "11", "type": 11}],
+                "members": [{"user": {"id": "2", "username": "user"}}],
+                "presences": [{"user": {"id": "2"}, "status": "online"}],
+                "voice_states": [{
+                    "user_id": "2", "channel_id": "10", "session_id": "fixture",
+                    "deaf": false, "mute": false, "self_deaf": false, "self_mute": false, "suppress": false
+                }],
+                "guild_scheduled_events": [{
+                    "id": "20", "guild_id": "1", "name": "Meeting",
+                    "scheduled_start_time": "2026-12-01T12:00:00Z",
+                    "privacy_level": 2, "status": 1, "entity_type": 2
+                }]
+            }),
+        ))
+        .expect("initial guild");
+    cache
+        .update_dispatch(&dispatch(
+            "GUILD_DELETE",
+            json!({"id": "1", "unavailable": true}),
+        ))
+        .expect("temporary outage");
+    assert!(cache.is_guild_unavailable(guild_id));
+
+    let mut expected = cache.guild(guild_id).expect("cached guild").clone();
+    expected.name = "Renamed".into();
+    expected.roles = vec![serde_json::from_value(role(4, "new")).expect("new role")];
+    expected.approximate_member_count = Some(14);
+    expected.unavailable = Some(false);
+
+    cache
+        .update_dispatch(&dispatch(
+            "GUILD_UPDATE",
+            json!({
+                "id": "1", "name": "Renamed", "owner_id": "2",
+                "approximate_member_count": 14,
+                "roles": [role(4, "new")]
+            }),
+        ))
+        .expect("guild metadata update");
+
+    assert_eq!(cache.guild(guild_id), Some(&expected));
+    assert_eq!(cache.role(guild_id, RoleId::new(4)), expected.roles.first());
+    assert!(cache.role(guild_id, RoleId::new(3)).is_none());
+    assert!(!cache.is_guild_unavailable(guild_id));
+    assert!(!cache.is_invalidated());
 }
 
 #[test]

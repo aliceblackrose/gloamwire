@@ -453,11 +453,11 @@ impl Cache {
             TypedDispatchEvent::MessageUpdate(event) => {
                 let _ = self.apply_message_update(event);
             }
-            TypedDispatchEvent::MessageDelete(event) => self.remove_message(event.id),
+            TypedDispatchEvent::MessageDelete(event) => {
+                self.remove_messages(std::slice::from_ref(&event.id));
+            }
             TypedDispatchEvent::MessageDeleteBulk(event) => {
-                for message_id in &event.ids {
-                    self.remove_message(*message_id);
-                }
+                self.remove_messages(&event.ids);
             }
             TypedDispatchEvent::PresenceUpdate(presence) => {
                 self.upsert_presence(presence);
@@ -593,9 +593,7 @@ impl Cache {
                     })
                     .map(|message| message.id)
                     .collect();
-                for message in messages {
-                    self.remove_message(message);
-                }
+                self.remove_messages(&messages);
             }
             self.current_user_id = Some(ready.user.id);
             self.remember_user(ready.user.clone());
@@ -836,9 +834,7 @@ impl Cache {
                 (belongs && !valid.contains(&message.channel_id)).then_some(id)
             })
             .collect();
-        for id in stale {
-            self.remove_message(id);
-        }
+        self.remove_messages(&stale);
         self.remove_guild_children(guild_id);
         self.unavailable_guilds.remove(&guild_id);
 
@@ -891,9 +887,15 @@ impl Cache {
         let mut updated = guild.clone();
         updated.unavailable = Some(false);
 
-        if let Some(existing) = self.guilds.get(&guild.id) {
+        self.roles.retain(|(guild_id, _), _| *guild_id != guild.id);
+        for role in &updated.roles {
+            self.roles.insert((guild.id, role.id), role.clone());
+        }
+
+        if let Some(existing) = self.guilds.get_mut(&guild.id) {
             // GUILD_UPDATE includes the guild role collection, but not
-            // Gateway-only child collections or member counts.
+            // Gateway-only child collections or member counts. Keep the
+            // existing collection allocations with the refreshed snapshot.
             updated.member_count = guild.member_count.or(existing.member_count);
             updated.approximate_member_count = guild
                 .approximate_member_count
@@ -901,19 +903,16 @@ impl Cache {
             updated.approximate_presence_count = guild
                 .approximate_presence_count
                 .or(existing.approximate_presence_count);
-            updated.channels = existing.channels.clone();
-            updated.threads = existing.threads.clone();
-            updated.members = existing.members.clone();
-            updated.voice_states = existing.voice_states.clone();
-            updated.presences = existing.presences.clone();
-            updated.guild_scheduled_events = existing.guild_scheduled_events.clone();
+            updated.channels = std::mem::take(&mut existing.channels);
+            updated.threads = std::mem::take(&mut existing.threads);
+            updated.members = std::mem::take(&mut existing.members);
+            updated.voice_states = std::mem::take(&mut existing.voice_states);
+            updated.presences = std::mem::take(&mut existing.presences);
+            updated.guild_scheduled_events = std::mem::take(&mut existing.guild_scheduled_events);
+            *existing = updated;
+        } else {
+            self.guilds.insert(guild.id, updated);
         }
-
-        self.roles.retain(|(guild_id, _), _| *guild_id != guild.id);
-        for role in &updated.roles {
-            self.roles.insert((guild.id, role.id), role.clone());
-        }
-        self.guilds.insert(guild.id, updated);
     }
 
     fn remove_guild(&mut self, guild_id: GuildId) {
@@ -932,9 +931,7 @@ impl Cache {
             })
             .collect::<Vec<_>>();
         self.remove_guild_children(guild_id);
-        for message_id in message_ids {
-            self.remove_message(message_id);
-        }
+        self.remove_messages(&message_ids);
     }
 
     fn remove_guild_children(&mut self, guild_id: GuildId) {
@@ -1020,9 +1017,7 @@ impl Cache {
             .iter()
             .filter_map(|(&id, message)| (message.channel_id == channel_id).then_some(id))
             .collect::<Vec<_>>();
-        for message_id in message_ids {
-            self.remove_message(message_id);
-        }
+        self.remove_messages(&message_ids);
     }
 
     fn upsert_role(&mut self, guild_id: GuildId, role: &Role) {
@@ -1224,21 +1219,36 @@ impl Cache {
         }
     }
 
-    fn remove_message(&mut self, message_id: MessageId) {
-        self.messages.remove(&message_id);
-        for channel in self.channels.values_mut() {
-            if channel.last_message_id == Some(message_id) {
+    fn remove_messages(&mut self, ids: &[MessageId]) {
+        match ids {
+            [] => {}
+            [id] => {
+                self.messages.remove(id);
+                self.clear_message_references(|cached| cached == *id);
+            }
+            _ => {
+                // Check all deleted IDs in one pass over channels and the eviction queue.
+                let deleted: HashSet<_> = ids.iter().copied().collect();
+                for id in &deleted {
+                    self.messages.remove(id);
+                }
+                self.clear_message_references(|id| deleted.contains(&id));
+            }
+        }
+    }
+
+    fn clear_message_references(&mut self, was_deleted: impl Fn(MessageId) -> bool) {
+        let embedded = self
+            .guilds
+            .values_mut()
+            .flat_map(|guild| guild.channels.iter_mut().chain(&mut guild.threads));
+        // A last-message pointer can outlive the retained message body.
+        for channel in self.channels.values_mut().chain(embedded) {
+            if channel.last_message_id.is_some_and(&was_deleted) {
                 channel.last_message_id = None;
             }
         }
-        for guild in self.guilds.values_mut() {
-            for channel in guild.channels.iter_mut().chain(guild.threads.iter_mut()) {
-                if channel.last_message_id == Some(message_id) {
-                    channel.last_message_id = None;
-                }
-            }
-        }
-        self.message_order.retain(|cached| *cached != message_id);
+        self.message_order.retain(|id| !was_deleted(*id));
     }
 
     fn merge_partial_user(&mut self, presence: &PresenceUpdate) {
