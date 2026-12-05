@@ -291,6 +291,78 @@ fn presence_updates_keep_embedded_guild_snapshot_consistent() {
 }
 
 #[test]
+fn guild_metadata_update_preserves_cached_children_and_replaces_roles() {
+    use gloamwire::model::RoleId;
+
+    let mut cache = Cache::default();
+    let dispatch = |name: &str, data| DispatchEvent {
+        name: name.into(),
+        sequence: 1,
+        data,
+    };
+    let role = |id, name| {
+        json!({
+            "id": id, "name": name, "permissions": "0", "position": 0,
+            "hoist": false, "managed": false, "mentionable": false
+        })
+    };
+    let guild_id = GuildId::new(1);
+    cache
+        .update_dispatch(&dispatch(
+            "GUILD_CREATE",
+            json!({
+                "id": "1", "name": "Original", "owner_id": "2",
+                "member_count": 12, "approximate_member_count": 13, "approximate_presence_count": 9,
+                "roles": [role(3, "old")],
+                "channels": [{"id": "10", "type": 2}],
+                "threads": [{"id": "11", "type": 11}],
+                "members": [{"user": {"id": "2", "username": "user"}}],
+                "presences": [{"user": {"id": "2"}, "status": "online"}],
+                "voice_states": [{
+                    "user_id": "2", "channel_id": "10", "session_id": "fixture",
+                    "deaf": false, "mute": false, "self_deaf": false, "self_mute": false, "suppress": false
+                }],
+                "guild_scheduled_events": [{
+                    "id": "20", "guild_id": "1", "name": "Meeting",
+                    "scheduled_start_time": "2026-12-01T12:00:00Z",
+                    "privacy_level": 2, "status": 1, "entity_type": 2
+                }]
+            }),
+        ))
+        .expect("initial guild");
+    cache
+        .update_dispatch(&dispatch(
+            "GUILD_DELETE",
+            json!({"id": "1", "unavailable": true}),
+        ))
+        .expect("temporary outage");
+    assert!(cache.is_guild_unavailable(guild_id));
+
+    let mut expected = cache.guild(guild_id).expect("cached guild").clone();
+    expected.name = "Renamed".into();
+    expected.roles = vec![serde_json::from_value(role(4, "new")).expect("new role")];
+    expected.approximate_member_count = Some(14);
+    expected.unavailable = Some(false);
+
+    cache
+        .update_dispatch(&dispatch(
+            "GUILD_UPDATE",
+            json!({
+                "id": "1", "name": "Renamed", "owner_id": "2",
+                "approximate_member_count": 14,
+                "roles": [role(4, "new")]
+            }),
+        ))
+        .expect("guild metadata update");
+
+    assert_eq!(cache.guild(guild_id), Some(&expected));
+    assert_eq!(cache.role(guild_id, RoleId::new(4)), expected.roles.first());
+    assert!(cache.role(guild_id, RoleId::new(3)).is_none());
+    assert!(!cache.is_guild_unavailable(guild_id));
+    assert!(!cache.is_invalidated());
+}
+
+#[test]
 fn channel_removal_cascades_to_threads_and_guild_reseed_discards_stale_messages() {
     let mut cache = Cache::new(gloamwire::CacheConfig::new().message_capacity(8));
     let events = [

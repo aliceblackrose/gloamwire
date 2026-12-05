@@ -887,9 +887,15 @@ impl Cache {
         let mut updated = guild.clone();
         updated.unavailable = Some(false);
 
-        if let Some(existing) = self.guilds.get(&guild.id) {
+        self.roles.retain(|(guild_id, _), _| *guild_id != guild.id);
+        for role in &updated.roles {
+            self.roles.insert((guild.id, role.id), role.clone());
+        }
+
+        if let Some(existing) = self.guilds.get_mut(&guild.id) {
             // GUILD_UPDATE includes the guild role collection, but not
-            // Gateway-only child collections or member counts.
+            // Gateway-only child collections or member counts. Keep the
+            // existing collection allocations with the refreshed snapshot.
             updated.member_count = guild.member_count.or(existing.member_count);
             updated.approximate_member_count = guild
                 .approximate_member_count
@@ -897,19 +903,16 @@ impl Cache {
             updated.approximate_presence_count = guild
                 .approximate_presence_count
                 .or(existing.approximate_presence_count);
-            updated.channels = existing.channels.clone();
-            updated.threads = existing.threads.clone();
-            updated.members = existing.members.clone();
-            updated.voice_states = existing.voice_states.clone();
-            updated.presences = existing.presences.clone();
-            updated.guild_scheduled_events = existing.guild_scheduled_events.clone();
+            updated.channels = std::mem::take(&mut existing.channels);
+            updated.threads = std::mem::take(&mut existing.threads);
+            updated.members = std::mem::take(&mut existing.members);
+            updated.voice_states = std::mem::take(&mut existing.voice_states);
+            updated.presences = std::mem::take(&mut existing.presences);
+            updated.guild_scheduled_events = std::mem::take(&mut existing.guild_scheduled_events);
+            *existing = updated;
+        } else {
+            self.guilds.insert(guild.id, updated);
         }
-
-        self.roles.retain(|(guild_id, _), _| *guild_id != guild.id);
-        for role in &updated.roles {
-            self.roles.insert((guild.id, role.id), role.clone());
-        }
-        self.guilds.insert(guild.id, updated);
     }
 
     fn remove_guild(&mut self, guild_id: GuildId) {
